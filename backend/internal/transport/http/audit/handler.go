@@ -129,6 +129,7 @@ type auditResponse struct {
 	RequestMethod           string                    `json:"requestMethod,omitempty"`
 	RequestPath             string                    `json:"requestPath,omitempty"`
 	RequestHeaders          map[string][]string       `json:"requestHeaders,omitempty"`
+	ConversationID          string                    `json:"conversationId,omitempty"`
 	AttemptCount            int                       `json:"attemptCount"`
 	CreatedAt               time.Time                 `json:"createdAt"`
 }
@@ -495,8 +496,9 @@ func newAuditResponse(value auditdomain.Record) auditResponse {
 		ContextInputTokens: value.ContextInputTokens, ContextOutputTokens: value.ContextOutputTokens,
 		FirstTokenMS: value.FirstTokenMS, OutputTokensPerSecond: auditOutputTokensPerSecond(value), DurationMS: value.DurationMS,
 		ErrorCode: value.ErrorCode, RequestMethod: value.RequestMethod, RequestPath: value.RequestPath, RequestHeaders: value.RequestHeaders,
-		AttemptCount: value.AttemptCount,
-		CreatedAt:    value.CreatedAt,
+		ConversationID: value.ConversationID,
+		AttemptCount:   value.AttemptCount,
+		CreatedAt:      value.CreatedAt,
 	}
 	return result
 }
