@@ -2,6 +2,8 @@ package gateway
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -99,6 +101,37 @@ func clientCredentialErrorCode(status int, upstreamCode string) string {
 	return "upstream_unavailable"
 }
 
+// SafetyRejectionClientCode is the client-facing error code of a request-level
+// content refusal; the client receives it with HTTP 403.
+const SafetyRejectionClientCode = "content_policy_violation"
+
+const (
+	safetyRejectionFallbackMessage = "上游按内容拒绝了该请求"
+	modelRefusalPublicMessage      = "I'm sorry, I can't help with that request."
+)
+
+// SafetyRejectionMessageFromBody reports whether an upstream 403 body is a
+// request-level content refusal and returns the message to show the client.
+func SafetyRejectionMessageFromBody(status int, body []byte) (string, bool) {
+	if status != http.StatusForbidden {
+		return "", false
+	}
+	failure := newHTTPUpstreamFailure(status, body, 0, "")
+	if !failure.SafetyRejection {
+		return "", false
+	}
+	return failure.PublicMessage, true
+}
+
+func safetyRejectionPublicMessage(upstreamMessage string) string {
+	// Never forward upstream text: a message carrying the refusal sentence may
+	// also carry internal check identifiers, so the fixed sentence is returned.
+	if isModelRefusalText(strings.ToLower(upstreamMessage)) {
+		return modelRefusalPublicMessage
+	}
+	return safetyRejectionFallbackMessage
+}
+
 func newHTTPUpstreamFailure(status int, body []byte, accountID uint64, accountName string) *UpstreamFailure {
 	upstreamCode, upstreamType, upstreamMessage := extractUpstreamErrorMetadata(body)
 	failure := &UpstreamFailure{
@@ -139,6 +172,7 @@ func newHTTPUpstreamFailure(status int, body []byte, accountID uint64, accountNa
 		// so SAFETY_CHECK_TYPE_* markers still match when they only appear in nested text.
 		if isSafetyRejection(metadataText) || isSafetyRejection(string(body)) {
 			failure.SafetyRejection = true
+			failure.PublicMessage = safetyRejectionPublicMessage(upstreamMessage)
 			break
 		}
 		if isRequestScopedForbidden(upstreamCode, metadataText) {
@@ -198,6 +232,19 @@ func newHTTPUpstreamFailure(status int, body []byte, accountID uint64, accountNa
 		fingerprintPart = "unknown"
 	}
 	failure.Fingerprint = fmt.Sprintf("%d:%s", status, fingerprintPart)
+	if status == http.StatusForbidden && !failure.AccountScoped && !failure.SafetyRejection && !failure.RequestScopedForbidden {
+		// Unknown 403s share generic codes such as permission-denied, so the
+		// fingerprint also covers the message: only byte-identical denials from
+		// different accounts count toward unknownForbiddenFingerprintLimit.
+		// Without a parsed message the raw body stands in, so denials that differ
+		// only in other fields do not share a counter.
+		detail := strings.TrimSpace(upstreamMessage)
+		if detail == "" {
+			detail = strings.TrimSpace(string(body))
+		}
+		sum := sha256.Sum256([]byte(detail))
+		failure.Fingerprint += ":" + hex.EncodeToString(sum[:6])
+	}
 	return failure
 }
 
@@ -269,7 +316,17 @@ func isSafetyRejection(text string) bool {
 	}
 	lower := strings.ToLower(text)
 	return strings.Contains(lower, "content violates usage guidelines") ||
-		strings.Contains(lower, "safety_check_type_")
+		strings.Contains(lower, "safety_check_type_") ||
+		isModelRefusalText(lower)
+}
+
+// isModelRefusalText matches the fixed refusal sentence xAI returns as a bare
+// permission-denied 403 ("I'm sorry, I can't help with that request."). The
+// refusal follows the request content, so every account returns the same body.
+func isModelRefusalText(lower string) bool {
+	return strings.Contains(lower, "can't help with that request") ||
+		strings.Contains(lower, "can\u2019t help with that request") ||
+		strings.Contains(lower, "cannot help with that request")
 }
 
 // isRequestScopedForbidden recognizes only high-confidence request-level
