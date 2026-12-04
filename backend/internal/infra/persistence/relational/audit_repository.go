@@ -652,7 +652,9 @@ func (r *AuditRepository) ListCursor(ctx context.Context, input repository.Audit
 	}
 	var rows []requestAuditModel
 	query = applyStableSort(query, input.Sort, fields, fallback, "request_audits.id")
-	if err := query.Omit("request_headers_json").Limit(input.Limit + 1).Find(&rows).Error; err != nil {
+	// Headers are loaded only to derive the conversation identifier; the list
+	// payload stays free of full request headers.
+	if err := query.Limit(input.Limit + 1).Find(&rows).Error; err != nil {
 		return nil, false, err
 	}
 	hasMore := len(rows) > input.Limit
@@ -661,7 +663,9 @@ func (r *AuditRepository) ListCursor(ctx context.Context, input repository.Audit
 	}
 	out := make([]audit.Record, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, toAuditDomain(row))
+		record := toAuditDomain(row)
+		record.RequestHeaders = nil
+		out = append(out, record)
 	}
 	return out, hasMore, nil
 }
