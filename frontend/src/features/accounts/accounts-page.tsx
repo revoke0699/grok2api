@@ -1597,11 +1597,11 @@ export function AccountsPage() {
             <div className="space-y-3">
               <Tabs value={allQuotaTask} onValueChange={(value) => setAllQuotaTask(value as BuildQuotaTask)}>
                 <TabsList className="grid h-10 w-full grid-cols-2 p-1">
-                  <TabsTrigger value="sync" className="h-8 font-normal" disabled={quotaSyncMutation.isPending || allQuotaResetMutation.isPending}>{t("dashboardQuota.sync")}</TabsTrigger>
+                  <TabsTrigger value="sync" className="h-8 font-normal" disabled={quotaSyncMutation.isPending || allQuotaResetMutation.isPending}>{t("accountCredential.quotaSyncAction")}</TabsTrigger>
                   <TabsTrigger value="reset" className="h-8 font-normal" disabled={quotaSyncMutation.isPending || allQuotaResetMutation.isPending}>{t("accountQuotaReset.action")}</TabsTrigger>
                 </TabsList>
               </Tabs>
-              <p className="min-h-10 text-xs leading-5 text-muted-foreground">{t(allQuotaTask === "sync" ? "dashboardQuota.syncDescription" : "accountQuotaTask.resetAllDescription")}</p>
+              <p className="min-h-10 text-xs leading-5 text-muted-foreground">{t(allQuotaTask === "sync" ? "accountQuotaTask.syncDescription" : "accountQuotaTask.resetAllDescription")}</p>
             </div>
           ) : null}
           <AlertDialogFooter>
@@ -2079,11 +2079,11 @@ export function AccountsPage() {
           <div className="space-y-3">
             <Tabs value={batchQuotaTask} onValueChange={(value) => setBatchQuotaTask(value as BuildQuotaTask)}>
               <TabsList className="grid h-10 w-full grid-cols-2 p-1">
-                <TabsTrigger value="sync" className="h-8 font-normal" disabled={batchDashboardQuotaMutation.isPending || batchQuotaResetMutation.isPending}>{t("dashboardQuota.sync")}</TabsTrigger>
+                <TabsTrigger value="sync" className="h-8 font-normal" disabled={batchDashboardQuotaMutation.isPending || batchQuotaResetMutation.isPending}>{t("accountCredential.quotaSyncAction")}</TabsTrigger>
                 <TabsTrigger value="reset" className="h-8 font-normal" disabled={batchDashboardQuotaMutation.isPending || batchQuotaResetMutation.isPending}>{t("accountQuotaReset.action")}</TabsTrigger>
               </TabsList>
             </Tabs>
-            <p className="min-h-10 text-xs leading-5 text-muted-foreground">{t(batchQuotaTask === "sync" ? "dashboardQuota.syncDescription" : "accountQuotaReset.description")}</p>
+            <p className="min-h-10 text-xs leading-5 text-muted-foreground">{t(batchQuotaTask === "sync" ? "accountQuotaTask.syncDescription" : "accountQuotaReset.description")}</p>
           </div>
           <AlertDialogFooter>
             <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
