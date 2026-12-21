@@ -14,23 +14,24 @@ import (
 // selectionSession 保存一次下游请求的候选快照和计划。账号切换时复用它，
 // 避免每次失败都重新加载整个账号池、读取并发快照并建堆。
 type selectionSession struct {
-	selector            *Selector
-	provider            account.Provider
-	modelRouteID        uint64
-	upstreamModel       string
-	quotaMode           string
-	stickyKey           string
-	values              []account.RoutingCandidate
-	quotaConsumed       map[accountQuotaConsumptionKey]int
-	normalCandidates    []int
-	probeCandidates     []int
-	normalPlan          *candidatePlan
-	probePlan           *candidatePlan
-	retryAccountID      uint64
-	preferredAccountIDs []uint64
-	stickyTried         bool
-	staleCandidates     map[uint64]bool
-	materialFailures    credentialMaterialFailureTracker
+	selector                  *Selector
+	provider                  account.Provider
+	modelRouteID              uint64
+	upstreamModel             string
+	quotaMode                 string
+	stickyKey                 string
+	values                    []account.RoutingCandidate
+	quotaConsumed             map[accountQuotaConsumptionKey]int
+	normalCandidates          []int
+	probeCandidates           []int
+	normalPlan                *candidatePlan
+	probePlan                 *candidatePlan
+	retryAccountID            uint64
+	preferredAccountIDs       []uint64
+	preferredBeforeQuotaProbe bool
+	stickyTried               bool
+	staleCandidates           map[uint64]bool
+	materialFailures          credentialMaterialFailureTracker
 }
 
 func (s *Selector) beginSelectionSession(ctx context.Context, provider account.Provider, modelRouteID uint64, upstreamModel, quotaMode, affinityKey string, excluded map[uint64]bool, allowQuotaProbe bool) (*selectionSession, error) {
@@ -159,6 +160,25 @@ func (session *selectionSession) Acquire(ctx context.Context, excluded map[uint6
 			}
 		}
 	}
+	// 质量重试先用已验证账号；首轮请求仍先执行到期的额度探测，再取已验证账号。
+	if session.preferredBeforeQuotaProbe {
+		if lease, err := session.acquirePreferred(ctx, excluded); err != nil || lease != nil {
+			return lease, err
+		}
+	}
+	if allowQuotaProbe {
+		lease, err := session.acquireQuotaProbe(ctx, excluded)
+		if err != nil || lease != nil {
+			return lease, err
+		}
+	}
+	if lease, err := session.acquirePreferred(ctx, excluded); err != nil || lease != nil {
+		return lease, err
+	}
+	return session.acquireNormal(ctx, excluded)
+}
+
+func (session *selectionSession) acquirePreferred(ctx context.Context, excluded map[uint64]bool) (*accountLease, error) {
 	preferred := session.preferredAccountIDs
 	session.preferredAccountIDs = nil
 	for _, accountID := range preferred {
@@ -181,13 +201,7 @@ func (session *selectionSession) Acquire(ctx context.Context, excluded map[uint6
 			return session.completeNormalLease(ctx, lease, candidate, excluded)
 		}
 	}
-	if allowQuotaProbe {
-		lease, err := session.acquireQuotaProbe(ctx, excluded)
-		if err != nil || lease != nil {
-			return lease, err
-		}
-	}
-	return session.acquireNormal(ctx, excluded)
+	return nil, nil
 }
 
 // RetryAccount 将一个已被本请求取出的普通账号放回下一次选号的最前面。
@@ -204,9 +218,11 @@ func (session *selectionSession) RetryAccount(accountID uint64) {
 	}
 }
 
-// PreferVerified 让下一次选号优先取最近通过质量检查的普通账号（时间最新者优先）。
+// PreferVerified 让下一次选号优先取最近通过质量检查的普通账号。
+// rank 返回账号的排序时间及其是否已验证。newestFirst 为 true 时时间最新者优先
+// （质量重试）；为 false 时时间最早者优先（首轮请求在已验证账号间轮换）。
 // 这些账号都没有空位时按原顺序选号；没有符合条件的账号时不改变选号顺序。
-func (session *selectionSession) PreferVerified(excluded map[uint64]bool, verifiedAt func(uint64) (time.Time, bool)) int {
+func (session *selectionSession) PreferVerified(excluded map[uint64]bool, newestFirst bool, verifiedAt func(uint64) (time.Time, bool)) int {
 	type verifiedAccount struct {
 		id uint64
 		at time.Time
@@ -221,8 +237,14 @@ func (session *selectionSession) PreferVerified(excluded map[uint64]bool, verifi
 			verified = append(verified, verifiedAccount{id: accountID, at: at})
 		}
 	}
-	sort.SliceStable(verified, func(i, j int) bool { return verified[i].at.After(verified[j].at) })
+	sort.SliceStable(verified, func(i, j int) bool {
+		if newestFirst {
+			return verified[i].at.After(verified[j].at)
+		}
+		return verified[i].at.Before(verified[j].at)
+	})
 	session.preferredAccountIDs = session.preferredAccountIDs[:0]
+	session.preferredBeforeQuotaProbe = newestFirst
 	for _, item := range verified {
 		session.preferredAccountIDs = append(session.preferredAccountIDs, item.id)
 	}

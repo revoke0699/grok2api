@@ -84,7 +84,43 @@ func (s *Service) clearQualityVerified(id uint64) {
 	}
 	s.qualityVerifiedMu.Lock()
 	delete(s.qualityVerifiedAt, id)
+	delete(s.qualityFirstTurnUsedAt, id)
 	s.qualityVerifiedMu.Unlock()
+}
+
+// markQualityFirstTurnUse records that a first-turn request was routed to the
+// account so later first-turn requests rotate to other verified accounts.
+func (s *Service) markQualityFirstTurnUse(id uint64, now time.Time) {
+	if s == nil || id == 0 {
+		return
+	}
+	s.qualityVerifiedMu.Lock()
+	if _, verified := s.qualityVerifiedAt[id]; verified {
+		if s.qualityFirstTurnUsedAt == nil {
+			s.qualityFirstTurnUsedAt = make(map[uint64]time.Time)
+		}
+		s.qualityFirstTurnUsedAt[id] = now
+	}
+	s.qualityVerifiedMu.Unlock()
+}
+
+// qualityFirstTurnRank returns the time used to order verified accounts for
+// first-turn requests: the last first-turn use, or the verification time when
+// the account has not been used that way yet. Earlier times are tried first.
+func (s *Service) qualityFirstTurnRank(id uint64, now time.Time, ttl time.Duration) (time.Time, bool) {
+	if s == nil || id == 0 || ttl <= 0 {
+		return time.Time{}, false
+	}
+	s.qualityVerifiedMu.Lock()
+	defer s.qualityVerifiedMu.Unlock()
+	verifiedAt, ok := s.qualityVerifiedAt[id]
+	if !ok || now.Sub(verifiedAt) >= ttl {
+		return time.Time{}, false
+	}
+	if usedAt, used := s.qualityFirstTurnUsedAt[id]; used && usedAt.After(verifiedAt) {
+		return usedAt, true
+	}
+	return verifiedAt, true
 }
 
 func (s *Service) runQualitySwitchProbe(
