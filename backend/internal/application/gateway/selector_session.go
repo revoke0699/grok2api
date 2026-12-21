@@ -204,9 +204,11 @@ func (session *selectionSession) RetryAccount(accountID uint64) {
 	}
 }
 
-// PreferVerified 让下一次选号优先取最近通过质量检查的普通账号（时间最新者优先）。
+// PreferVerified 让下一次选号优先取最近通过质量检查的普通账号。
+// rank 返回账号的排序时间及其是否已验证。newestFirst 为 true 时时间最新者优先
+// （质量重试）；为 false 时时间最早者优先（首轮请求在已验证账号间轮换）。
 // 这些账号都没有空位时按原顺序选号；没有符合条件的账号时不改变选号顺序。
-func (session *selectionSession) PreferVerified(excluded map[uint64]bool, verifiedAt func(uint64) (time.Time, bool)) int {
+func (session *selectionSession) PreferVerified(excluded map[uint64]bool, newestFirst bool, verifiedAt func(uint64) (time.Time, bool)) int {
 	type verifiedAccount struct {
 		id uint64
 		at time.Time
@@ -221,7 +223,12 @@ func (session *selectionSession) PreferVerified(excluded map[uint64]bool, verifi
 			verified = append(verified, verifiedAccount{id: accountID, at: at})
 		}
 	}
-	sort.SliceStable(verified, func(i, j int) bool { return verified[i].at.After(verified[j].at) })
+	sort.SliceStable(verified, func(i, j int) bool {
+		if newestFirst {
+			return verified[i].at.After(verified[j].at)
+		}
+		return verified[i].at.Before(verified[j].at)
+	})
 	session.preferredAccountIDs = session.preferredAccountIDs[:0]
 	for _, item := range verified {
 		session.preferredAccountIDs = append(session.preferredAccountIDs, item.id)

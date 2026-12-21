@@ -241,6 +241,7 @@ type Service struct {
 	qualityRecoveryWarned       bool
 	qualityVerifiedMu           sync.Mutex
 	qualityVerifiedAt           map[uint64]time.Time
+	qualityFirstTurnUsedAt      map[uint64]time.Time
 	qualitySessionZeroMu        sync.Mutex
 	qualitySessionZero          map[string]qualitySessionZeroReasoningState
 	qualitySwitchProbeGroup     singleflight.Group
@@ -1282,6 +1283,7 @@ func (s *Service) createResponseAt(ctx context.Context, input Input, path string
 		_ = fallback.response.Body.Close()
 		fallback = nil
 	}
+	firstTurnVerifiedPreferred := false
 attemptLoop:
 	for attempt := 0; attemptPolicy.allows(attempt); attempt++ {
 		if (qualityHoldEnabled || qualityBodyEnabled || qualitySwitchProbeActive) && qualityAccountAttempts >= holdCfg.MaxAttempts {
@@ -1315,17 +1317,30 @@ attemptLoop:
 				selection, err = s.selector.beginSelectionSessionForKey(ctx, route.Provider, route.ID, route.UpstreamModel, quotaMode, affinityKey, excluded, !quotaProbeAttempted, accountScope)
 			}
 			if err == nil {
-				// 本请求已有账号被判降智：重试优先用最近通过质量检查的账号，
-				// 避免连续落到未验证的降智号上白等。
-				if errors.Is(lastErr, errQualityDegraded) {
+				// 首轮质量检查的请求先在已通过质量检查的账号间轮换；本请求已有账号被判
+				// 降智时，重试用最近通过检查的账号。避免落到未验证的降智号上白等。
+				qualityRetry := errors.Is(lastErr, errQualityDegraded)
+				firstTurnRotation := false
+				if qualityRetry || (!firstTurnVerifiedPreferred && (qualityHoldEnabled || qualityBodyEnabled)) {
+					firstTurnVerifiedPreferred = true
 					now := time.Now().UTC()
-					if count := selection.PreferVerified(excluded, func(id uint64) (time.Time, bool) {
-						return s.qualityVerifiedSince(id, now, qualityRetryVerifiedTTL)
-					}); count > 0 {
+					count := selection.PreferVerified(excluded, qualityRetry, func(id uint64) (time.Time, bool) {
+						if qualityRetry {
+							return s.qualityVerifiedSince(id, now, qualityRetryVerifiedTTL)
+						}
+						return s.qualityFirstTurnRank(id, now, qualityRetryVerifiedTTL)
+					})
+					firstTurnRotation = count > 0 && !qualityRetry
+					if count > 0 && qualityRetry {
 						s.logger.Info("quality_retry_prefer_verified", "request_id", input.RequestID, "verified_candidates", count)
+					} else if count > 0 {
+						s.logger.Info("quality_first_turn_prefer_verified", "request_id", input.RequestID, "verified_candidates", count)
 					}
 				}
 				lease, err = selection.Acquire(ctx, excluded, !quotaProbeAttempted)
+				if firstTurnRotation && err == nil && lease != nil {
+					s.markQualityFirstTurnUse(lease.Credential.ID, time.Now().UTC())
+				}
 			}
 		}
 		timing.markSelection(time.Since(selectionStarted))
